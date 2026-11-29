@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { Env } from '../index.js';
+import { addDays, exportLineDaily, todayJst } from '../services/line-daily-export.js';
 
 type AxisType = 'tag' | 'contact_mark';
 
@@ -348,6 +349,28 @@ crossAnalysisRoutes.post('/api/cross-analyses/export-sheet', async (c) => {
     return c.json({ success: true, data: { sheetName, days: dates.length, columns: headers.length } });
   } catch (err) {
     console.error('POST /api/cross-analyses/export-sheet error:', err);
+    return c.json({ success: false, error: 'Internal server error' }, 500);
+  }
+});
+
+// POST /api/cross-analyses/line-daily-export — run the 収支表 daily export now
+// (same job as the daily cron). Body { from?, to? } defaults to the last 30 days. (must be BEFORE /:id)
+crossAnalysisRoutes.post('/api/cross-analyses/line-daily-export', async (c) => {
+  try {
+    const body = await c.req.json<{ from?: string; to?: string }>().catch(() => ({} as { from?: string; to?: string }));
+    const to = body.to ?? todayJst();
+    const from = body.from ?? addDays(to, -29);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) {
+      return c.json({ success: false, error: '期間が正しくありません' }, 400);
+    }
+    if (addDays(from, 400) <= to) {
+      return c.json({ success: false, error: '期間は400日以内にしてください' }, 400);
+    }
+    const results = await exportLineDaily(c.env, from, to);
+    const ok = results.every((r) => r.ok);
+    return c.json({ success: ok, data: { from, to, results } }, ok ? 200 : 502);
+  } catch (err) {
+    console.error('POST /api/cross-analyses/line-daily-export error:', err);
     return c.json({ success: false, error: 'Internal server error' }, 500);
   }
 });

@@ -11,6 +11,7 @@
  *
  * 初期設定: プロジェクトの設定 > スクリプト プロパティ に
  *   SECRET = （worker の SHEETS_WEBHOOK_SECRET と同じ値）
+ *   SPREADSHEET_ID_SWITCH = Switch収支表の ID（URL の /d/ と /edit の間）
  */
 function doPost(e) {
   try {
@@ -21,7 +22,7 @@ function doPost(e) {
     var lock = LockService.getScriptLock();
     lock.waitLock(30000);
     try {
-      var written = writeDaily_(body.sheetName, body.headers, body.rows);
+      var written = writeDaily_(targetSpreadsheet_(body.target), body.sheetName, body.headers, body.rows);
       return json_({ ok: true, written: written });
     } finally {
       lock.releaseLock();
@@ -31,8 +32,20 @@ function doPost(e) {
   }
 }
 
-function writeDaily_(sheetName, headers, rows) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+/**
+ * 書き込み先のスプレッドシートを選ぶ。
+ * スクリプト プロパティ SPREADSHEET_ID_<TARGET>（例: SPREADSHEET_ID_SWITCH）があればそれを開き、
+ * なければこのスクリプトを置いた収支表（MacBook収支表）に書く。
+ */
+function targetSpreadsheet_(target) {
+  if (target) {
+    var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID_' + String(target).toUpperCase());
+    if (id) return SpreadsheetApp.openById(id);
+  }
+  return SpreadsheetApp.getActiveSpreadsheet();
+}
+
+function writeDaily_(ss, sheetName, headers, rows) {
   var sheet = ss.getSheetByName(sheetName) || ss.insertSheet(sheetName);
 
   // 見出し行: 既存の列はそのまま、足りない見出しを右端に追加
