@@ -7,7 +7,11 @@
  *
  * 列 = 「区分_指標」（例: 郵送（菖蒲）_登録 / 郵送（菖蒲）_受注 / 郵送（菖蒲）_失注）
  * - 登録: その日に友だち追加した人数（ステータス不問）
- * - 受注 / 失注: 現在の対応マークがそれぞれのグループに入っている人数
+ * - 受注: 現在の対応マークが受注グループに入っている人数
+ * - 失注: 登録 − 受注（受注以外の全員）
+ *
+ * 区分は 1 人が必ずどれか 1 つに入る（上から順に最初に当てはまったもの）。
+ * なので 全体 = 郵送（合計） + 店舗持込 + タグなし になる。
  */
 
 import type { Env } from '../index.js';
@@ -20,18 +24,10 @@ const ORDER_MARKS = new Set([
   'mark_14', 'mark_15', 'mark_26', 'mark_27', 'mark_28', 'mark_31',
 ]);
 
-/** クロス分析「失注率」の失注グループと同じ対応マーク（mark_01 アクションなし を含む） */
-const LOST_MARKS = new Set([
-  'mark_01', 'mark_02', 'mark_10', 'mark_11', 'mark_12', 'mark_13', 'mark_16',
-  'mark_17', 'mark_18', 'mark_19', 'mark_20', 'mark_21', 'mark_22', 'mark_23',
-  'mark_24', 'mark_25', 'mark_29', 'mark_30',
-]);
-
-/** 区分の定義。anyOf のタグを1つでも持ち、noneOf のタグを1つも持たない人 */
-interface Segment {
+/** 流入経路の区分。anyOf のタグを1つでも持てば該当（anyOf なし = どれにも当てはまらない人） */
+interface Route {
   name: string;
   anyOf?: string[];
-  noneOf?: string[];
 }
 
 interface ExportTarget {
@@ -39,36 +35,39 @@ interface ExportTarget {
   target: 'macbook' | 'switch';
   sheetName: string;
   channelId: (env: Bindings) => string | undefined;
-  segments: Segment[];
+  /** 優先順。1 人は最初に当てはまった区分だけに入る。最後は anyOf なし（残り全員） */
+  routes: Route[];
+  /** 複数区分の合計列（例: 郵送（合計）） */
+  subtotals: { name: string; routes: string[] }[];
 }
-
-const MACBOOK_MAIL_STORES = ['郵送（菖蒲）', '郵送（盛岡）', '郵送（大分）', '郵送（岐阜）'];
 
 export const EXPORT_TARGETS: ExportTarget[] = [
   {
     target: 'macbook',
     sheetName: 'LINE日別_MacBook',
     channelId: (env) => env.MACBOOK_LINE_CHANNEL_ID,
-    segments: [
-      { name: '全体' },
+    routes: [
       { name: '郵送（菖蒲）', anyOf: ['郵送（菖蒲）'] },
       { name: '郵送（盛岡）', anyOf: ['郵送（盛岡）'] },
       { name: '郵送（大分、岐阜）', anyOf: ['郵送（大分）', '郵送（岐阜）'] },
-      { name: '郵送（店舗未選択）', anyOf: ['郵送依頼'], noneOf: MACBOOK_MAIL_STORES },
       { name: '店舗持込', anyOf: ['店舗持込'] },
-      { name: 'タグなし', anyOf: ['タグなし'] },
+      { name: '郵送（店舗未選択）', anyOf: ['郵送依頼'] },
+      { name: 'タグなし' },
+    ],
+    subtotals: [
+      { name: '郵送（合計）', routes: ['郵送（菖蒲）', '郵送（盛岡）', '郵送（大分、岐阜）', '郵送（店舗未選択）'] },
     ],
   },
   {
     target: 'switch',
     sheetName: 'LINE日別_Switch',
     channelId: (env) => env.SWITCH_LINE_CHANNEL_ID,
-    segments: [
-      { name: '全体' },
+    routes: [
       { name: '店舗持込', anyOf: ['店舗持込'] },
       { name: '郵送', anyOf: ['郵送依頼'] },
-      { name: 'タグなし', noneOf: ['店舗持込', '郵送依頼'] },
+      { name: 'タグなし' },
     ],
+    subtotals: [],
   },
 ];
 
@@ -80,16 +79,10 @@ interface FriendRow {
   tags: string | null;
 }
 
-function matchesSegment(tags: Set<string>, seg: Segment): boolean {
-  if (seg.anyOf && !seg.anyOf.some((t) => tags.has(t))) return false;
-  if (seg.noneOf && seg.noneOf.some((t) => tags.has(t))) return false;
-  return true;
-}
-
-function matchesMetric(mark: string | null, metric: (typeof METRICS)[number]): boolean {
-  if (metric === '登録') return true;
-  if (!mark) return false;
-  return metric === '受注' ? ORDER_MARKS.has(mark) : LOST_MARKS.has(mark);
+/** Index of the first route the friend falls into (the last route has no anyOf and catches everyone). */
+function classify(tags: Set<string>, routes: Route[]): number {
+  const i = routes.findIndex((r) => !r.anyOf || r.anyOf.some((t) => tags.has(t)));
+  return i === -1 ? routes.length - 1 : i;
 }
 
 /** YYYY-MM-DD of today in JST */
@@ -111,7 +104,7 @@ function listDates(from: string, to: string): string[] {
 export async function buildDailyTable(
   db: D1Database,
   lineAccountId: string,
-  segments: Segment[],
+  target: Pick<ExportTarget, 'routes' | 'subtotals'>,
   from: string,
   to: string,
 ): Promise<{ headers: string[]; rows: (string | number)[][] }> {
@@ -127,23 +120,34 @@ export async function buildDailyTable(
     .bind(lineAccountId, `${from}T00:00:00`, `${to}T23:59:59.999`)
     .all<FriendRow>();
 
-  const headers = segments.flatMap((s) => METRICS.map((m) => `${s.name}_${m}`));
-  const counts = new Map<string, number[]>();
-  for (const d of listDates(from, to)) counts.set(d, new Array(headers.length).fill(0));
+  const { routes, subtotals } = target;
+  // Per day, per route: [登録, 受注]
+  const perDay = new Map<string, [number, number][]>();
+  for (const d of listDates(from, to)) perDay.set(d, routes.map(() => [0, 0]));
 
   for (const r of result.results) {
-    const row = counts.get(r.d);
-    if (!row) continue;
-    const tags = new Set(r.tags ? r.tags.split(SEP) : []);
-    segments.forEach((seg, si) => {
-      if (!matchesSegment(tags, seg)) return;
-      METRICS.forEach((m, mi) => {
-        if (matchesMetric(r.mark, m)) row[si * METRICS.length + mi]++;
-      });
-    });
+    const day = perDay.get(r.d);
+    if (!day) continue;
+    const cell = day[classify(new Set(r.tags ? r.tags.split(SEP) : []), routes)];
+    cell[0]++;
+    if (r.mark && ORDER_MARKS.has(r.mark)) cell[1]++;
   }
 
-  const rows = [...counts.entries()].map(([d, values]) => [d, ...values]);
+  // Columns: 全体, subtotals, each route — each as 登録 / 受注 / 失注 (= 登録 − 受注)
+  const groups: { name: string; idx: number[] }[] = [
+    { name: '全体', idx: routes.map((_, i) => i) },
+    ...subtotals.map((s) => ({ name: s.name, idx: s.routes.map((n) => routes.findIndex((r) => r.name === n)) })),
+    ...routes.map((r, i) => ({ name: r.name, idx: [i] })),
+  ];
+  const headers = groups.flatMap((g) => METRICS.map((m) => `${g.name}_${m}`));
+  const rows = [...perDay.entries()].map(([d, day]) => [
+    d,
+    ...groups.flatMap((g) => {
+      const reg = g.idx.reduce((s, i) => s + day[i][0], 0);
+      const ord = g.idx.reduce((s, i) => s + day[i][1], 0);
+      return [reg, ord, reg - ord];
+    }),
+  ]);
   return { headers, rows };
 }
 
@@ -174,7 +178,7 @@ export async function exportLineDaily(env: Bindings, from: string, to: string): 
         continue;
       }
 
-      const { headers, rows } = await buildDailyTable(env.DB, account.id, t.segments, from, to);
+      const { headers, rows } = await buildDailyTable(env.DB, account.id, t, from, to);
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
