@@ -275,6 +275,7 @@ repairRoutes.post('/api/repair/mail-orders', async (c) => {
 
     // Switch: Switch LINEアカウントトークン取得 + friendをupsert
     let lineToken = c.env.LINE_CHANNEL_ACCESS_TOKEN;
+    let switchAccountId: string | null = null;
     if (isSwitch) {
       const switchChannelId = c.env.SWITCH_LINE_CHANNEL_ID;
       if (switchChannelId) {
@@ -282,7 +283,10 @@ repairRoutes.post('/api/repair/mail-orders', async (c) => {
           .prepare('SELECT id, channel_access_token FROM line_accounts WHERE channel_id = ? LIMIT 1')
           .bind(switchChannelId)
           .first<{ id: string; channel_access_token: string }>();
-        if (switchAccount) lineToken = switchAccount.channel_access_token;
+        if (switchAccount) {
+          lineToken = switchAccount.channel_access_token;
+          switchAccountId = switchAccount.id;
+        }
         if (!friend) {
           await c.env.DB
             .prepare('INSERT OR IGNORE INTO friends (id, line_user_id, line_account_id, display_name, is_following, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)')
@@ -443,8 +447,22 @@ repairRoutes.post('/api/repair/mail-orders', async (c) => {
       }
     }
 
+    // Switch: 通知ルール（mail_order_created）経由でChatwork通知
+    if (isSwitch) {
+      const cwBody = `[info][title]📮 郵送修理の依頼が入りました（SwitchMaster）[/title]お名前：${name}様\n郵便番号：${postalCode}\n住所：${address}\n電話番号：${phone}\n配送先：${deliveryStore}\n時刻：${jstTimestamp()}\n管理画面：https://macbook-repair-admin.vercel.app[/info]`;
+      await fireEvent(
+        c.env.DB,
+        'mail_order_created',
+        { friendId: friend?.id ?? undefined, eventData: { chatworkBody: cwBody, lineText: `【郵送修理依頼】\nお名前：${name}様\n電話番号：${phone}\n配送先：${deliveryStore}` } },
+        lineToken,
+        switchAccountId,
+        c.env.CHATWORK_API_TOKEN,
+        c.env.CHATWORK_ROOM_ID,
+      ).catch(err => console.error('fireEvent mail_order_created error:', err));
+      return c.json({ success: true, data: { id } }, 201);
+    }
+
     // tag_added 通知ルール: 梱包キットタグ付与時（Switch除く）
-    if (isSwitch) return c.json({ success: true, data: { id } }, 201);
     const kitTagName = packagingKit ? '梱包キット希望する' : '梱包キット希望しない';
     try {
       const notifRules = await getActiveNotificationRulesByEvent(c.env.DB, 'tag_added');

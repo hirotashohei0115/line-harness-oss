@@ -121,6 +121,7 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   message_received: 'メッセージ受信',
   reservation_created: '来店予約',
   visit_order_created: '出張修理依頼',
+  mail_order_created: '郵送修理依頼',
   order_received: '受注',
   friend_add: '友だち追加',
   tag_added: 'タグ付与',
@@ -453,6 +454,7 @@ export default function NotificationsPage() {
                 <option value="order_received">order_received（受注）</option>
                 <option value="reservation_created">reservation_created（来店予約）</option>
                 <option value="visit_order_created">visit_order_created（出張修理依頼）</option>
+                <option value="mail_order_created">mail_order_created（郵送修理依頼）</option>
                 <option value="friend_add">friend_add（友だち追加）</option>
                 <option value="message_received">message_received（メッセージ受信）</option>
                 <option value="tag_added">tag_added（タグ付与）</option>
@@ -475,7 +477,7 @@ export default function NotificationsPage() {
                 <p className="text-xs text-gray-400 mt-1">選択した店舗で受注したときのみ通知されます</p>
               </div>
             )}
-            {(form.eventType === 'reservation_created' || form.eventType === 'visit_order_created' || form.eventType === 'message_received') && (
+            {(form.eventType === 'reservation_created' || form.eventType === 'visit_order_created' || form.eventType === 'mail_order_created' || form.eventType === 'message_received') && (
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1">
                   対象店舗
