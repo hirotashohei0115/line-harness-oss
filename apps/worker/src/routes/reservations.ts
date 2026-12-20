@@ -316,7 +316,7 @@ reservationRoutes.post('/api/reservations', async (c) => {
   await fireEvent(
     c.env.DB,
     'reservation_created',
-    { friendId: friend?.id ?? undefined, eventData: { storeKey, chatworkBody, lineText } },
+    { friendId: friend?.id ?? undefined, eventData: { storeKey, chatworkBody, lineText, customerText: confirmText } },
     lineToken,
     resolvedLineAccountId,
     c.env.CHATWORK_API_TOKEN,

@@ -453,7 +453,7 @@ repairRoutes.post('/api/repair/mail-orders', async (c) => {
       await fireEvent(
         c.env.DB,
         'mail_order_created',
-        { friendId: friend?.id ?? undefined, eventData: { chatworkBody: cwBody, lineText: `【郵送修理依頼】\nお名前：${name}様\n電話番号：${phone}\n配送先：${deliveryStore}` } },
+        { friendId: friend?.id ?? undefined, eventData: { chatworkBody: cwBody, customerText: thankMsg.replace('発送完了ボタンをタッチお願いします。', 'このトークにご連絡をお願いします。'), lineText: `【郵送修理依頼】\nお名前：${name}様\n電話番号：${phone}\n配送先：${deliveryStore}` } },
         lineToken,
         switchAccountId,
         c.env.CHATWORK_API_TOKEN,

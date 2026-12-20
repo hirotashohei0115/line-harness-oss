@@ -389,6 +389,11 @@ async function processNotifications(
           let msgBody: string;
           if (prebuiltBody) {
             msgBody = `${toPrefix}${prebuiltBody}`;
+            // ルール条件 appendCustomerText: お客様へそのまま送れる文面を [code] で添える
+            const customerText = payload.eventData?.customerText as string | undefined;
+            if (conditions.appendCustomerText && customerText) {
+              msgBody += `\n▼お客様への送信文（コピーして公式LINEのチャットから送信してください）\n[code]${customerText}[/code]`;
+            }
           } else {
             let friendName = '';
             if (payload.friendId) {
