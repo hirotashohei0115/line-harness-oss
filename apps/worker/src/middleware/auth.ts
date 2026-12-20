@@ -63,7 +63,7 @@ export async function authMiddleware(c: Context<Env>, next: Next): Promise<Respo
     path === '/api/repair/visit-orders' ||
     path === '/api/reservations/slots' ||
     (path === '/api/reservations' && c.req.method === 'POST') ||
-    path.startsWith('/api/store-hours/') ||
+    (path.startsWith('/api/store-hours/') && c.req.method === 'GET') ||
     path.startsWith('/api/repair-info/') ||
     path.startsWith('/auth/') ||
     path === '/api/integrations/stripe/webhook' ||

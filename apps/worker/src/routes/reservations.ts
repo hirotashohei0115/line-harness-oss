@@ -3,6 +3,10 @@ import {
   getStoreHours,
   getAllStoreHours,
   upsertStoreHour,
+  getStoreSpecialHour,
+  listStoreSpecialHours,
+  upsertStoreSpecialHours,
+  deleteStoreSpecialHour,
   getBookedTimes,
   createStoreReservation,
   listStoreReservations,
@@ -92,8 +96,11 @@ function generateTimeSlots(openTime: string, closeTime: string): string[] {
 // GET /api/store-hours/:storeKey — public
 reservationRoutes.get('/api/store-hours/:storeKey', async (c) => {
   const storeKey = c.req.param('storeKey');
-  const hours = await getStoreHours(c.env.DB, storeKey);
-  return c.json({ success: true, data: hours });
+  const [hours, specialHours] = await Promise.all([
+    getStoreHours(c.env.DB, storeKey),
+    listStoreSpecialHours(c.env.DB, { storeKey, fromDate: jstNow().slice(0, 10) }),
+  ]);
+  return c.json({ success: true, data: hours, specialHours });
 });
 
 // GET /api/reservations/slots?storeKey=&date= — public
@@ -108,7 +115,9 @@ reservationRoutes.get('/api/reservations/slots', async (c) => {
   const dayOfWeek = new Date(Date.UTC(+dateParts[1], +dateParts[2] - 1, +dateParts[3])).getUTCDay();
 
   const hours = await getStoreHours(c.env.DB, storeKey);
-  const dayHours = hours.find((h) => h.day_of_week === dayOfWeek);
+  // 日付指定の営業時間があれば曜日別設定より優先する
+  const specialHour = await getStoreSpecialHour(c.env.DB, storeKey, date);
+  const dayHours = specialHour ?? hours.find((h) => h.day_of_week === dayOfWeek);
 
   if (!dayHours) {
     // No hours config for this store yet — return all default slots rather than blocking the user
@@ -401,6 +410,57 @@ reservationRoutes.put('/api/store-hours/:storeKey', async (c) => {
   }
   const updated = await getStoreHours(c.env.DB, storeKey);
   return c.json({ success: true, data: updated });
+});
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const MAX_SPECIAL_DAYS = 92;
+
+function expandDateRange(startDate: string, endDate: string): string[] | null {
+  if (!DATE_RE.test(startDate) || !DATE_RE.test(endDate)) return null;
+  const start = Date.parse(`${startDate}T00:00:00Z`);
+  const end = Date.parse(`${endDate}T00:00:00Z`);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
+  const days = (end - start) / 86400000 + 1;
+  if (days > MAX_SPECIAL_DAYS) return null;
+  return Array.from({ length: days }, (_, i) => new Date(start + i * 86400000).toISOString().slice(0, 10));
+}
+
+// GET /api/store-special-hours — 今日以降の日付指定営業時間（全店舗）
+reservationRoutes.get('/api/store-special-hours', async (c) => {
+  const rows = await listStoreSpecialHours(c.env.DB, { fromDate: jstNow().slice(0, 10) });
+  return c.json({ success: true, data: rows });
+});
+
+// PUT /api/store-special-hours — 期間 × 店舗でまとめて登録
+reservationRoutes.put('/api/store-special-hours', async (c) => {
+  const body = await c.req.json<{
+    storeKeys: string[];
+    startDate: string;
+    endDate: string;
+    openTime: string;
+    closeTime: string;
+    isClosed: boolean;
+  }>();
+  const { storeKeys, openTime, closeTime } = body;
+  if (!Array.isArray(storeKeys) || storeKeys.length === 0 || storeKeys.some((k) => !Object.hasOwn(STORE_NAMES, k))) {
+    return c.json({ success: false, error: 'Invalid storeKeys' }, 400);
+  }
+  const dates = expandDateRange(body.startDate, body.endDate);
+  if (!dates) {
+    return c.json({ success: false, error: `Invalid date range (max ${MAX_SPECIAL_DAYS} days)` }, 400);
+  }
+  if (!TIME_RE.test(openTime) || !TIME_RE.test(closeTime) || (!body.isClosed && openTime >= closeTime)) {
+    return c.json({ success: false, error: 'Invalid open/close time' }, 400);
+  }
+  await upsertStoreSpecialHours(c.env.DB, { storeKeys, dates, openTime, closeTime, isClosed: !!body.isClosed });
+  return c.json({ success: true, data: null });
+});
+
+// DELETE /api/store-special-hours/:id — 曜日別設定に戻す
+reservationRoutes.delete('/api/store-special-hours/:id', async (c) => {
+  await deleteStoreSpecialHour(c.env.DB, c.req.param('id'));
+  return c.json({ success: true, data: null });
 });
 
 export { reservationRoutes };

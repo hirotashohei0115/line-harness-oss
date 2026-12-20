@@ -7,6 +7,15 @@ export interface StoreHourRow {
   is_closed: number;
 }
 
+export interface StoreSpecialHourRow {
+  id: string;
+  store_key: string;
+  date: string;
+  open_time: string;
+  close_time: string;
+  is_closed: number;
+}
+
 export interface StoreReservationRow {
   id: string;
   friend_id: string | null;
@@ -55,6 +64,52 @@ export async function upsertStoreHour(
     )
     .bind(storeKey, dayOfWeek, openTime, closeTime, isClosed ? 1 : 0)
     .run();
+}
+
+export async function getStoreSpecialHour(
+  db: D1Database,
+  storeKey: string,
+  date: string,
+): Promise<StoreSpecialHourRow | null> {
+  return db
+    .prepare('SELECT * FROM store_special_hours WHERE store_key = ? AND date = ?')
+    .bind(storeKey, date)
+    .first<StoreSpecialHourRow>();
+}
+
+/** fromDate (YYYY-MM-DD) 以降の日付指定営業時間。storeKey 省略時は全店舗 */
+export async function listStoreSpecialHours(
+  db: D1Database,
+  opts: { fromDate: string; storeKey?: string },
+): Promise<StoreSpecialHourRow[]> {
+  let sql = 'SELECT * FROM store_special_hours WHERE date >= ?';
+  const params: string[] = [opts.fromDate];
+  if (opts.storeKey) { sql += ' AND store_key = ?'; params.push(opts.storeKey); }
+  sql += ' ORDER BY store_key, date';
+  const result = await db.prepare(sql).bind(...params).all<StoreSpecialHourRow>();
+  return result.results;
+}
+
+/** 店舗 × 日付の全組み合わせを 1 クエリで登録（既存の日付は上書き） */
+export async function upsertStoreSpecialHours(
+  db: D1Database,
+  data: { storeKeys: string[]; dates: string[]; openTime: string; closeTime: string; isClosed: boolean },
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO store_special_hours (store_key, date, open_time, close_time, is_closed)
+       SELECT s.value, d.value, ?, ?, ? FROM json_each(?) AS s CROSS JOIN json_each(?) AS d WHERE true
+       ON CONFLICT(store_key, date) DO UPDATE SET
+         open_time = excluded.open_time,
+         close_time = excluded.close_time,
+         is_closed = excluded.is_closed`,
+    )
+    .bind(data.openTime, data.closeTime, data.isClosed ? 1 : 0, JSON.stringify(data.storeKeys), JSON.stringify(data.dates))
+    .run();
+}
+
+export async function deleteStoreSpecialHour(db: D1Database, id: string): Promise<void> {
+  await db.prepare('DELETE FROM store_special_hours WHERE id = ?').bind(id).run();
 }
 
 export async function getBookedTimes(db: D1Database, storeKey: string, date: string): Promise<string[]> {

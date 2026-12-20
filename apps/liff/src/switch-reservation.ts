@@ -216,19 +216,22 @@ async function renderStep2() {
 
   const dates = getDates();
   let closedDays = new Set<number>();
+  // 日付指定の営業時間（年末年始など）は曜日別の定休日より優先する
+  let specialClosed = new Map<string, boolean>();
   try {
     const res = await fetch(`${API_URL}/api/store-hours/${encodeURIComponent(state.storeKey)}`);
     if (res.ok) {
-      const data = await res.json() as { success: boolean; data: { day_of_week: number; is_closed: number }[] | null };
+      const data = await res.json() as { success: boolean; data: { day_of_week: number; is_closed: number }[] | null; specialHours?: { date: string; is_closed: number }[] };
       const hours = data?.data ?? [];
       closedDays = new Set(hours.filter(h => h.is_closed).map(h => h.day_of_week));
+      specialClosed = new Map((data.specialHours ?? []).map(s => [s.date, s.is_closed === 1]));
     }
   } catch { /* non-fatal */ }
 
   const dateGrid = $('srDateGrid');
   if (!dateGrid) return;
   dateGrid.innerHTML = dates.map(d => {
-    const isClosed = closedDays.has(d.dayIdx);
+    const isClosed = specialClosed.get(d.dateStr) ?? closedDays.has(d.dayIdx);
     const isSelected = state.date === d.dateStr;
     return `<button class="sr-date-btn${isSelected ? ' sr-selected' : ''}${isClosed ? ' sr-closed' : ''}" data-date="${d.dateStr}" ${isClosed ? 'disabled' : ''}>${d.label}</button>`;
   }).join('');

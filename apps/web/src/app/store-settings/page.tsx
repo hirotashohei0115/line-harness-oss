@@ -2,6 +2,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import Header from '@/components/layout/header'
 import { fetchApi } from '@/lib/api'
+import SpecialHours from './special-hours'
 
 const STORES = [
   { key: 'gotanda', name: '五反田店' },
@@ -112,10 +113,11 @@ export default function StoreSettingsPage() {
       {loading ? (
         <div className="text-center py-12 text-gray-400">読み込み中...</div>
       ) : (
-        <div className="bg-white rounded-lg border border-gray-200 overflow-hidden max-w-lg">
+        <div className="flex flex-wrap items-start gap-6">
+        <div className="bg-white rounded-lg border border-gray-200 overflow-hidden w-full max-w-lg">
           <div className="px-4 py-3 border-b border-gray-200 bg-gray-50">
             <h3 className="text-sm font-semibold text-gray-700">
-              {STORES.find(s => s.key === selectedStore)?.name} — 営業時間設定
+              {STORES.find(s => s.key === selectedStore)?.name} — 曜日別の営業時間
             </h3>
           </div>
           <div className="divide-y divide-gray-100">
@@ -154,6 +156,8 @@ export default function StoreSettingsPage() {
               {saving === selectedStore ? '保存中...' : '保存'}
             </button>
           </div>
+        </div>
+        <SpecialHours key={selectedStore} stores={STORES} selectedStore={selectedStore} />
         </div>
       )}
     </div>
