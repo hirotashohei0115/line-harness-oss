@@ -152,6 +152,8 @@ export type FriendListParams = {
   accountId?: string
   dateFrom?: string
   dateTo?: string
+  /** 表示名の部分一致検索 */
+  q?: string
 }
 
 export type FriendWithTags = Friend & { tags: Tag[]; contactMarkId?: string | null; isPinned?: boolean; pinnedAt?: string | null }
@@ -168,6 +170,7 @@ export const api = {
       if (params?.accountId) query.lineAccountId = params.accountId
       if (params?.dateFrom) query.dateFrom = params.dateFrom
       if (params?.dateTo) query.dateTo = params.dateTo
+      if (params?.q) query.q = params.q
       return fetchApi<ApiResponse<PaginatedResponse<FriendWithTags>>>(
         '/api/friends?' + new URLSearchParams(query)
       )
@@ -207,6 +210,7 @@ export const api = {
       if (params?.accountId) query.lineAccountId = params.accountId
       if (params?.dateFrom) query.dateFrom = params.dateFrom
       if (params?.dateTo) query.dateTo = params.dateTo
+      if (params?.q) query.q = params.q
       const res = await fetch(`${API_URL}/api/friends/export?` + new URLSearchParams(query), {
         headers: { 'Authorization': `Bearer ${getApiKey()}` },
       })

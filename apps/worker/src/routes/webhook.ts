@@ -612,7 +612,12 @@ function buildInchSelectFlex(): string {
   });
 }
 
-function buildStoreSelectFlex(color = '#00B900'): string {
+/**
+ * 店舗選択カルーセル。
+ * purpose='info' は「店舗の場所は？」など場所を見るだけの導線で、選んでも対応マークを変えない。
+ */
+function buildStoreSelectFlex(color = '#00B900', purpose: 'repair' | 'info' = 'repair'): string {
+  const purposeParam = purpose === 'info' ? '&purpose=info' : '';
   const chunkSize = 5;
   const bubbles = [];
   for (let i = 0; i < STORES.length; i += chunkSize) {
@@ -630,14 +635,14 @@ function buildStoreSelectFlex(color = '#00B900'): string {
             contents: [
               ...chunk.map((s) => ({
                 type: 'button',
-                action: { type: 'postback', label: s.shortName, data: `action=select_store&store_key=${s.key}` },
+                action: { type: 'postback', label: s.shortName, data: `action=select_store&store_key=${s.key}${purposeParam}` },
                 style: 'primary',
                 height: 'sm',
                 color,
               })),
               ...(isLast ? [{
                 type: 'button',
-                action: { type: 'postback', label: '該当店舗なし', data: 'action=select_store&store_key=none' },
+                action: { type: 'postback', label: '該当店舗なし', data: `action=select_store&store_key=none${purposeParam}` },
                 style: 'secondary',
                 height: 'sm',
               }] : []),
@@ -977,6 +982,29 @@ async function pushAndLog(
   }
 }
 
+/** 旧Lステップのボタン表記 → 今のフローのボタン文言 */
+const LSTEP_LABEL_ALIASES: Record<string, string> = {
+  'Macbook Air': 'MacBook Air',
+  'Macbook Pro': 'MacBook Pro',
+};
+
+/**
+ * 旧Lステップ（以前の配信ツール）のFlexボタンをタップすると
+ * {"provider":"lml",...,"text":"【店頭修理に関する質問】"} という本文が届く。
+ * そのボタン名（【】を外したもの）を返す。該当しなければ null。
+ */
+function parseLstepButtonLabel(text: string): string | null {
+  if (!text.startsWith('{') || !text.includes('"provider":"lml"')) return null;
+  try {
+    const obj = JSON.parse(text) as { provider?: string; text?: unknown };
+    if (obj.provider !== 'lml' || typeof obj.text !== 'string') return null;
+    const label = obj.text.trim().replace(/^【(.*)】$/s, '$1').trim();
+    return label || null;
+  } catch {
+    return null;
+  }
+}
+
 async function setContactMark(db: D1Database, friendId: string, markId: string): Promise<void> {
   try {
     await db.prepare('UPDATE friends SET contact_mark_id = ? WHERE id = ?').bind(markId, friendId).run();
@@ -1245,7 +1273,9 @@ async function handleEvent(
       console.log(`Auto-registered friend from message: ${userId} (${profile?.displayName ?? 'unknown'})`);
     }
 
-    const incomingText = textMessage.text;
+    // 旧Lステップのボタン（{"provider":"lml",...,"text":"【…】"}）はボタン名に読み替えて既存フローで処理する
+    const lstepLabel = parseLstepButtonLabel(textMessage.text);
+    const incomingText = lstepLabel !== null ? (LSTEP_LABEL_ALIASES[lstepLabel] ?? lstepLabel) : textMessage.text;
     const now = jstNow();
     const logId = crypto.randomUUID();
 
@@ -1281,11 +1311,22 @@ async function handleEvent(
         `INSERT INTO messages_log (id, friend_id, direction, message_type, content, broadcast_id, scenario_step_id, is_read, created_at)
          VALUES (?, ?, 'incoming', 'text', ?, NULL, NULL, ?, ?)`,
       )
-      .bind(logId, friend.id, incomingText, isAutoKeyword ? 1 : 0, now)
+      .bind(logId, friend.id, lstepLabel !== null ? `【${lstepLabel}】（旧Lステップのボタン）` : incomingText, isAutoKeyword ? 1 : 0, now)
       .run();
 
     // チャットを作成/更新（全メッセージ対象 — ボタンタップ含む）
     await upsertChatOnMessage(db, friend.id);
+
+    // 今のフローに対応先がない旧Lステップのボタン → 案内を返し、スタッフ確認用に未読で残す
+    if (lstepLabel !== null && !isAutoKeyword) {
+      try {
+        await replyAndLog(db, lineClient, event.replyToken, friend.id, [{
+          type: 'text',
+          text: 'ご連絡ありがとうございます！\nこちらのボタンは現在ご利用いただけません🙇‍♂️\n\n担当者が確認のうえご連絡いたしますので、少々お待ちください。\nお急ぎの場合は、画面下のメニューからお進みいただくか、ご用件をそのままメッセージでお送りください。',
+        }]);
+      } catch (err) { console.error('lstep fallback reply:', err); }
+      return;
+    }
 
     // 配信時間設定: 「配信時間は○時」「○時に届けて」等のパターンを検出
     const timeMatch = incomingText.match(/(?:配信時間|配信|届けて|通知)[はを]?\s*(\d{1,2})\s*時/);
@@ -1445,7 +1486,7 @@ async function handleEvent(
 
     // リッチメニュー: 店舗の場所は？ → 店舗選択Flex（既存 store select_store ハンドラーへ転送）
     if (incomingText === '店舗の場所は？') {
-      try { await replyAndLog(db, lineClient, event.replyToken, friend.id, [buildMessage('flex', buildStoreSelectFlex(flowColor))]); } catch (err) { console.error('richmenu 店舗の場所は？:', err); }
+      try { await replyAndLog(db, lineClient, event.replyToken, friend.id, [buildMessage('flex', buildStoreSelectFlex(flowColor, 'info'))]); } catch (err) { console.error('richmenu 店舗の場所は？:', err); }
       return;
     }
 
@@ -1818,6 +1859,7 @@ async function handleEvent(
       return;
     }
     if (incomingText === '電話/チャットで相談する') {
+      await setContactMark(db, friend.id, 'mark_11'); // 要対応！【個別相談】
       if (isSwitchFlow) {
         const row = await db.prepare("SELECT value FROM switch_settings WHERE key = 'consult_phone_text'").first<{ value: string }>();
         const text = row?.value ?? CONSULT_PHONE_TEXT;
@@ -1847,7 +1889,7 @@ async function handleEvent(
       if (matchedFaq) {
         try {
           if (matchedFaq.special === 'store_select') {
-            await replyAndLog(db, lineClient, event.replyToken, friend.id, [buildMessage('flex', buildStoreSelectFlex(flowColor))]);
+            await replyAndLog(db, lineClient, event.replyToken, friend.id, [buildMessage('flex', buildStoreSelectFlex(flowColor, 'info'))]);
           } else if (matchedFaq.special === 'phone') {
             let phoneText = CONSULT_PHONE_TEXT;
             if (isSwitchFlow) {
@@ -2479,8 +2521,11 @@ async function handleEvent(
       if (!store) return;
 
       await logFriendAction(db, friend.id, 'store_select', store.shortName);
-      await setFriendAttribute(db, friend.id, 'repair_store', store.shortName);
-      await setContactMark(db, friend.id, 'mark_24');
+      // 「店舗の場所は？」から場所を見ただけの場合は、依頼先・対応マークを変えない
+      if (params.get('purpose') !== 'info') {
+        await setFriendAttribute(db, friend.id, 'repair_store', store.shortName);
+        await setContactMark(db, friend.id, 'mark_24');
+      }
 
       const storeDisplayName = isSwitchFlow ? store.name.replace('リペアマスター', 'SwitchMaster') : store.name;
       const storeInfoText =
@@ -2612,7 +2657,7 @@ async function handleEvent(
       try {
         if (faq.special === 'store_select') {
           await replyAndLog(db, lineClient, event.replyToken, friend.id, [
-            buildMessage('flex', buildStoreSelectFlex(flowColor)),
+            buildMessage('flex', buildStoreSelectFlex(flowColor, 'info')),
           ]);
         } else if (faq.special === 'phone') {
           let phoneText = CONSULT_PHONE_TEXT;

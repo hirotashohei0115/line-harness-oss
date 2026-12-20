@@ -309,6 +309,62 @@ function ImageZoomModal({ content, onClose }: { content: string; onClose: () => 
   )
 }
 
+/**
+ * テキストメッセージの表示用文字列。
+ * 旧Lステップのボタンタップ（{"provider":"lml",...,"text":"【…】"}）はボタン名に置き換える。
+ */
+function displayTextContent(content: string): string {
+  if (content.startsWith('{') && content.includes('"provider":"lml"')) {
+    try {
+      const obj = JSON.parse(content) as { provider?: string; text?: unknown }
+      if (obj.provider === 'lml' && typeof obj.text === 'string') return `${obj.text}（旧Lステップのボタン）`
+    } catch { /* not JSON: show as-is */ }
+  }
+  return content
+}
+
+/** チャット履歴を他店舗への共有用プレーンテキストに変換する */
+function buildChatHistoryText(detail: ChatDetail): string {
+  const lines: string[] = [`【お客様名】${detail.friendName} 様`, '────────────']
+  for (const msg of detail.messages ?? []) {
+    let body: string
+    switch (msg.messageType) {
+      case 'image': body = '［画像］'; break
+      case 'video': body = '［動画］'; break
+      case 'audio': body = '［音声］'; break
+      case 'sticker': body = '［スタンプ］'; break
+      case 'file': body = '［PDFファイル］'; break
+      case 'flex': {
+        let alt = ''
+        try { alt = (JSON.parse(msg.content) as { altText?: string }).altText ?? '' } catch { /* ignore */ }
+        body = alt ? `［カード］${alt}` : '［カード］'
+        break
+      }
+      default: body = displayTextContent(msg.content)
+    }
+    const who = msg.direction === 'incoming'
+      ? 'お客様'
+      : msg.sentByStaffName ? `スタッフ(${msg.sentByStaffName})` : 'スタッフ'
+    lines.push(`${formatDatetime(msg.createdAt)} ${who}：${body}`)
+  }
+  return lines.join('\n')
+}
+
+async function copyTextToClipboard(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    document.execCommand('copy')
+    document.body.removeChild(ta)
+  }
+}
+
 function formatDatetime(iso: string | null): string {
   if (!iso) return '-'
   return new Date(iso).toLocaleString('ja-JP', {
@@ -462,7 +518,7 @@ function DirectMessagePanel({ friendId, friend, onBack, onSent }: {
         return <span className="text-sm text-gray-500">【スタンプ】</span>
       }
     }
-    return <span className="text-sm whitespace-pre-wrap break-words">{msg.content}</span>
+    return <span className="text-sm whitespace-pre-wrap break-words">{displayTextContent(msg.content)}</span>
   }
 
   return (
@@ -596,6 +652,7 @@ export default function ChatsPage() {
   const [readConfirmed, setReadConfirmed] = useState(false)
   const [readingAll, setReadingAll] = useState(false)
   const [editingName, setEditingName] = useState(false)
+  const [historyCopied, setHistoryCopied] = useState(false)
   const [editNameValue, setEditNameValue] = useState('')
   const [savingName, setSavingName] = useState(false)
   const [zoomedImageContent, setZoomedImageContent] = useState<string | null>(null)
@@ -1663,6 +1720,18 @@ export default function ChatsPage() {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => {
+                      void copyTextToClipboard(buildChatHistoryText(chatDetail)).then(() => {
+                        setHistoryCopied(true)
+                        setTimeout(() => setHistoryCopied(false), 2000)
+                      })
+                    }}
+                    disabled={!chatDetail.messages || chatDetail.messages.length === 0}
+                    className="px-3 py-1 min-h-[44px] lg:min-h-0 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-md transition-colors disabled:opacity-50"
+                  >
+                    {historyCopied ? 'コピーしました ✓' : 'トーク履歴をコピー'}
+                  </button>
                   {chatDetail.status !== 'unread' && (
                     <button
                       onClick={() => handleStatusUpdate('unread')}
@@ -1765,7 +1834,7 @@ export default function ChatsPage() {
                         </div>
                       )
                     } else {
-                      bubbleContent = <span>{msg.content}</span>
+                      bubbleContent = <span>{displayTextContent(msg.content)}</span>
                     }
 
                     return (

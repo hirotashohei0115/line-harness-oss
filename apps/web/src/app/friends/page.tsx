@@ -43,6 +43,8 @@ export default function FriendsPage() {
   const [selectedMarkId, setSelectedMarkId] = useState('')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
+  const [nameInput, setNameInput] = useState('')
+  const [nameQuery, setNameQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [exporting, setExporting] = useState(false)
@@ -78,6 +80,7 @@ export default function FriendsPage() {
       if (selectedAccountId) params.accountId = selectedAccountId
       if (dateFrom) params.dateFrom = dateFrom
       if (dateTo) params.dateTo = dateTo
+      if (nameQuery) params.q = nameQuery
 
       const res = await api.friends.list(params)
       if (res.success) {
@@ -92,7 +95,7 @@ export default function FriendsPage() {
     } finally {
       setLoading(false)
     }
-  }, [page, selectedTagId, selectedMarkId, selectedAccountId, dateFrom, dateTo])
+  }, [page, selectedTagId, selectedMarkId, selectedAccountId, dateFrom, dateTo, nameQuery])
 
   useEffect(() => {
     loadTags()
@@ -102,9 +105,15 @@ export default function FriendsPage() {
     loadMarks()
   }, [loadMarks])
 
+  // 入力が止まってから 300ms 後に検索
+  useEffect(() => {
+    const t = setTimeout(() => setNameQuery(nameInput.trim()), 300)
+    return () => clearTimeout(t)
+  }, [nameInput])
+
   useEffect(() => {
     setPage(1)
-  }, [selectedTagId, selectedMarkId, selectedAccountId, dateFrom, dateTo])
+  }, [selectedTagId, selectedMarkId, selectedAccountId, dateFrom, dateTo, nameQuery])
 
   useEffect(() => {
     loadFriends()
@@ -124,6 +133,7 @@ export default function FriendsPage() {
         accountId: selectedAccountId || undefined,
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
+        q: nameQuery || undefined,
       })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -143,7 +153,26 @@ export default function FriendsPage() {
       <Header title="友だち管理" />
 
       {/* Filters */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3 mb-4">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 mb-4">
+        <div className="relative flex items-center">
+          <input
+            type="search"
+            placeholder="名前で検索"
+            className="text-sm border border-gray-300 rounded-lg pl-3 pr-8 py-2 min-h-[44px] w-full sm:w-56 bg-white focus:outline-none focus:ring-2 focus:ring-green-500"
+            value={nameInput}
+            onChange={(e) => setNameInput(e.target.value)}
+          />
+          {nameInput && (
+            <button
+              type="button"
+              onClick={() => setNameInput('')}
+              className="absolute right-2 text-gray-400 hover:text-gray-600 text-sm"
+              aria-label="検索をクリア"
+            >
+              ✕
+            </button>
+          )}
+        </div>
         <div className="flex items-center gap-2">
           <label className="text-sm text-gray-600 font-medium whitespace-nowrap">タグで絞り込み:</label>
           <select

@@ -176,6 +176,37 @@ richMenus.post('/api/rich-menus/:id/image', async (c) => {
   }
 });
 
+// GET /api/rich-menus/:id/image — download the registered rich menu image (for admin preview)
+richMenus.get('/api/rich-menus/:id/image', async (c) => {
+  try {
+    const richMenuId = c.req.param('id');
+    const channelIdParam = c.req.query('channelId');
+    let lineToken = c.env.LINE_CHANNEL_ACCESS_TOKEN;
+    if (channelIdParam) {
+      const account = await c.env.DB.prepare(
+        'SELECT channel_access_token FROM line_accounts WHERE channel_id = ? AND is_active = 1 LIMIT 1'
+      ).bind(channelIdParam).first<{ channel_access_token: string }>();
+      if (account?.channel_access_token) lineToken = account.channel_access_token;
+    }
+    const lineRes = await fetch(
+      `https://api-data.line.me/v2/bot/richmenu/${encodeURIComponent(richMenuId)}/content`,
+      { headers: { Authorization: `Bearer ${lineToken}` } },
+    );
+    if (lineRes.status === 404) return c.json({ success: false, error: '画像が登録されていません' }, 404);
+    if (!lineRes.ok) return c.json({ success: false, error: `LINE API error: ${lineRes.status}` }, 502);
+    return new Response(lineRes.body, {
+      headers: {
+        'Content-Type': lineRes.headers.get('content-type') ?? 'image/jpeg',
+        'Cache-Control': 'private, max-age=300',
+      },
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('GET /api/rich-menus/:id/image error:', message);
+    return c.json({ success: false, error: message }, 500);
+  }
+});
+
 // GET /api/rich-menu-analytics/users — list of friends who tapped a specific button
 richMenus.get('/api/rich-menu-analytics/users', async (c) => {
   try {

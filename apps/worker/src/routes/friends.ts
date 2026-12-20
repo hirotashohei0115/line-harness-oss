@@ -63,6 +63,7 @@ friends.get('/api/friends', async (c) => {
     const tagIds = tagIdsParam ? tagIdsParam.split(',').filter(Boolean) : []
     const dateFrom = c.req.query('dateFrom');
     const dateTo = c.req.query('dateTo');
+    const nameQuery = (c.req.query('q') ?? '').trim();
 
     const db = c.env.DB;
 
@@ -93,6 +94,11 @@ friends.get('/api/friends', async (c) => {
     if (dateTo) {
       conditions.push('f.created_at <= ?');
       binds.push(`${dateTo}T23:59:59`);
+    }
+    if (nameQuery) {
+      // 表示名の部分一致（% と _ は文字としてそのまま検索する）
+      conditions.push("f.display_name LIKE ? ESCAPE '\\'");
+      binds.push(`%${nameQuery.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`);
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
@@ -141,6 +147,7 @@ friends.get('/api/friends/export', async (c) => {
     const tagIds = tagIdsParam ? tagIdsParam.split(',').filter(Boolean) : [];
     const dateFrom = c.req.query('dateFrom');
     const dateTo = c.req.query('dateTo');
+    const nameQuery = (c.req.query('q') ?? '').trim();
 
     const db = c.env.DB;
 
@@ -170,6 +177,11 @@ friends.get('/api/friends/export', async (c) => {
     if (dateTo) {
       conditions.push('f.created_at <= ?');
       binds.push(`${dateTo}T23:59:59`);
+    }
+    if (nameQuery) {
+      // 表示名の部分一致（% と _ は文字としてそのまま検索する）
+      conditions.push("f.display_name LIKE ? ESCAPE '\\'");
+      binds.push(`%${nameQuery.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`);
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 

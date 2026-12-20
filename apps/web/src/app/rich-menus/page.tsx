@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import Header from '@/components/layout/header'
 import { fetchApi } from '@/lib/api'
+import RichMenuPreview, { describeAction } from '@/components/rich-menu-preview'
 
 interface LineAccount { id: string; channelId: string; name: string; isActive: boolean }
 
@@ -91,6 +92,17 @@ export default function RichMenusPage() {
   // Binary blob ready for upload (avoids base64 JSON overhead)
   const [uploadBlob, setUploadBlob]       = useState<Blob | null>(null)
 
+  // Preview of a registered menu
+  const [previewMenu, setPreviewMenu]     = useState<RichMenuObject | null>(null)
+  const [previewImg, setPreviewImg]       = useState<string | null>(null)
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [previewError, setPreviewError]   = useState('')
+  const [editImgLoading, setEditImgLoading] = useState(false)
+
+  const accountName = accounts.find(a => a.channelId === channelId)?.name
+  const templateNames = Object.fromEntries(templates.map(t => [t.id, t.name]))
+  const flowLabels = Object.fromEntries(FLOW_OPTIONS.map(f => [f.id, f.label]))
+
   const dispH = Math.round(DISP_W * menuHeight / LINE_W)
 
   // ── Load accounts ──────────────────────────────────────────────────────────
@@ -144,13 +156,12 @@ export default function RichMenusPage() {
 
   useEffect(() => { if (channelId) { loadMenus(channelId); loadStats(channelId) } }, [channelId, loadMenus, loadStats])
 
-  // ── Load templates when create form opens ─────────────────────────────────
+  // ── Load templates (used by the area editor and the preview) ──────────────
   useEffect(() => {
-    if (!showCreate) return
     fetchApi<{ success: boolean; data: TemplateItem[] }>('/api/templates')
       .then(r => { if (r.success) setTemplates(r.data) })
       .catch(() => {})
-  }, [showCreate])
+  }, [])
 
   // ── Sync image element ─────────────────────────────────────────────────────
   useEffect(() => {
@@ -308,6 +319,36 @@ export default function RichMenusPage() {
       const sizeInfo = `[client-blob:${(blob.size / 1024).toFixed(0)}KB]`
       throw new Error(((body as { error?: string }).error ?? '画像のアップロードに失敗しました') + ' ' + sizeInfo)
     }
+  }
+
+  // Download the image registered on LINE for a menu, as a data URL
+  async function fetchMenuImage(rid: string, cid: string): Promise<string> {
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8787'
+    const apiKey = typeof window !== 'undefined' ? localStorage.getItem('lh_api_key') || '' : ''
+    const res = await fetch(
+      `${apiUrl}/api/rich-menus/${encodeURIComponent(rid)}/image?channelId=${encodeURIComponent(cid)}`,
+      { headers: { 'Authorization': `Bearer ${apiKey}` } }
+    )
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}) as { error?: string })
+      throw new Error((body as { error?: string }).error ?? '画像の取得に失敗しました')
+    }
+    const blob = await res.blob()
+    return await new Promise<string>((resolve, reject) => {
+      const r = new FileReader()
+      r.onload = () => resolve(r.result as string)
+      r.onerror = reject
+      r.readAsDataURL(blob)
+    })
+  }
+
+  async function openPreview(menu: RichMenuObject) {
+    setPreviewMenu(menu); setPreviewImg(null); setPreviewError('')
+    if (!menu.richMenuId) return
+    setPreviewLoading(true)
+    try { setPreviewImg(await fetchMenuImage(menu.richMenuId, channelId)) }
+    catch (e) { setPreviewError(e instanceof Error ? e.message : '画像の取得に失敗しました') }
+    setPreviewLoading(false)
   }
 
   async function handleImgSelect(file: File) {
@@ -514,10 +555,19 @@ export default function RichMenusPage() {
     }))
     setSelIdx(null)
     setUploadedImg(null)
+    setUploadBlob(null)
     setSetAsDefault(menu.richMenuId === defaultId)
     setEditTarget(menu.richMenuId ?? null)
     setShowCreate(true)
     setError('')
+    if (menu.richMenuId) {
+      setEditImgLoading(true)
+      fetchMenuImage(menu.richMenuId, channelId)
+        .then(dataUrl => compressForLine(dataUrl, h))
+        .then(({ blob, preview }) => { setUploadedImg(preview); setUploadBlob(blob) })
+        .catch(() => { /* image missing: user re-uploads manually */ })
+        .finally(() => setEditImgLoading(false))
+    }
   }
 
   // ── List actions ──────────────────────────────────────────────────────────
@@ -738,9 +788,11 @@ export default function RichMenusPage() {
                   <input type="file" accept="image/png,image/jpeg" className="hidden"
                     onChange={e => e.target.files?.[0] && handleImgSelect(e.target.files[0])} />
                 </label>
-                {uploadedImg
-                  ? <span className="text-xs text-green-600">✓ アップロード済み</span>
-                  : editTarget && <span className="text-xs text-amber-600">編集時は画像の再アップロードが必要です</span>
+                {editImgLoading
+                  ? <span className="text-xs text-gray-500">登録済みの画像を読み込み中...</span>
+                  : uploadedImg
+                    ? <span className="text-xs text-green-600">✓ 画像あり</span>
+                    : editTarget && <span className="text-xs text-amber-600">登録済みの画像を取得できませんでした。画像を選択してください</span>
                 }
               </div>
 
@@ -776,6 +828,20 @@ export default function RichMenusPage() {
               <p className="text-xs text-gray-400 mt-1">
                 クリック＆ドラッグでエリア追加 / エリアをクリックで選択
               </p>
+
+              {/* LINE preview */}
+              <div className="mt-5 pt-4 border-t border-gray-100">
+                <p className="text-xs font-medium text-gray-600 mb-2">LINEでの見え方（プレビュー）</p>
+                <RichMenuPreview
+                  imageSrc={uploadedImg}
+                  menuHeight={menuHeight}
+                  areas={areas}
+                  chatBarText={chatBarText}
+                  accountName={accountName}
+                  templateNames={templateNames}
+                  flowLabels={flowLabels}
+                />
+              </div>
             </div>
 
             {/* Right: Settings + Area list */}
@@ -893,6 +959,10 @@ export default function RichMenusPage() {
                     <td className="px-4 py-3 text-gray-600 text-center">{menu.areas?.length ?? '-'}</td>
                     <td className="px-4 py-3">
                       <div className="flex gap-1 justify-center flex-wrap">
+                        <button onClick={() => openPreview(menu)}
+                          className="px-2 py-1 text-xs text-gray-700 hover:bg-gray-100 rounded border border-gray-300">
+                          プレビュー
+                        </button>
                         {menu.richMenuId !== defaultId && (
                           <button onClick={() => handleSetDefault(menu.richMenuId!)}
                             className="px-2 py-1 text-xs text-blue-600 hover:bg-blue-50 rounded border border-blue-200">
@@ -1040,6 +1110,56 @@ export default function RichMenusPage() {
                 {userList.length}人
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ── Preview modal ── */}
+      {previewMenu && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={() => setPreviewMenu(null)}>
+          <div className="absolute inset-0 bg-black/40" />
+          <div className="relative bg-white rounded-xl shadow-xl mx-4 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between px-5 py-4 border-b border-gray-100">
+              <div>
+                <h3 className="font-semibold text-gray-800">{previewMenu.name}</h3>
+                <p className="text-xs text-gray-400 mt-0.5 font-mono">{previewMenu.richMenuId}</p>
+              </div>
+              <button onClick={() => setPreviewMenu(null)} className="text-gray-400 hover:text-gray-600 ml-4 shrink-0">✕</button>
+            </div>
+            <div className="p-5 flex gap-6 flex-wrap">
+              <div>
+                {previewLoading && <p className="text-xs text-gray-400 mb-2">画像を読み込み中...</p>}
+                {previewError && <p className="text-xs text-red-500 mb-2">{previewError}</p>}
+                <RichMenuPreview
+                  key={previewMenu.richMenuId}
+                  imageSrc={previewImg}
+                  menuHeight={previewMenu.size?.height ?? 843}
+                  areas={previewMenu.areas ?? []}
+                  chatBarText={previewMenu.chatBarText}
+                  accountName={accountName}
+                  templateNames={templateNames}
+                  flowLabels={flowLabels}
+                />
+              </div>
+              <div className="w-64 text-xs">
+                <p className="font-medium text-gray-600 mb-2">エリア一覧（{previewMenu.areas?.length ?? 0}個）</p>
+                <ol className="space-y-1.5">
+                  {(previewMenu.areas ?? []).map((a, i) => {
+                    const d = describeAction(a.action, templateNames, flowLabels)
+                    return (
+                      <li key={i} className="p-2 rounded border border-gray-200">
+                        <span className="font-semibold">エリア{i + 1}</span>
+                        <span className="ml-1.5 text-gray-500">{d.kind}</span>
+                        <div className="text-gray-700 break-all mt-0.5">{d.detail}</div>
+                      </li>
+                    )
+                  })}
+                </ol>
+                <p className="mt-3 text-gray-400">
+                  {previewMenu.richMenuId === defaultId ? 'デフォルトメニューとして配信中' : 'デフォルトには設定されていません'}
+                </p>
+              </div>
+            </div>
           </div>
         </div>
       )}

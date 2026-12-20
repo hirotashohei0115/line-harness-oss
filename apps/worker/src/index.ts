@@ -6,7 +6,6 @@ import { processStepDeliveries } from './services/step-delivery.js';
 import { processScheduledBroadcasts } from './services/broadcast.js';
 import { processReminderDeliveries } from './services/reminder-delivery.js';
 import { checkAccountHealth } from './services/ban-monitor.js';
-import { runDailyLineExport } from './services/line-daily-export.js';
 import { authMiddleware } from './middleware/auth.js';
 import { webhook } from './routes/webhook.js';
 import { friends } from './routes/friends.js';
@@ -280,8 +279,7 @@ async function scheduled(
   // event.cron で発火したスケジュールを特定し、専用 cron のみで実行（*/5 の毎回実行を防ぐ）
   if (event.cron === '0 1 * * *') {
     jobs.push(processRepairFollowUps(env.DB, env.LINE_CHANNEL_ACCESS_TOKEN));
-    // 収支表「LINE日別_MacBook / LINE日別_Switch」に直近30日分の登録・受注・失注を書き直す
-    jobs.push(runDailyLineExport(env));
+    // 収支表への日別自動反映（runDailyLineExport）は 2026-12-04 から停止中
   }
 
   await Promise.allSettled(jobs);
