@@ -14,15 +14,13 @@
  * なので 全体 = 郵送（合計） + 店舗持込 + タグなし になる。
  */
 
+import { ORDER_MARK_IDS } from '@line-crm/db';
 import type { Env } from '../index.js';
 
 type Bindings = Env['Bindings'];
 
 /** クロス分析「失注率」の受注グループと同じ対応マーク */
-const ORDER_MARKS = new Set([
-  'mark_03', 'mark_04', 'mark_05', 'mark_06', 'mark_07', 'mark_08', 'mark_09',
-  'mark_14', 'mark_15', 'mark_26', 'mark_27', 'mark_28', 'mark_31',
-]);
+const ORDER_MARKS = new Set<string>(ORDER_MARK_IDS);
 
 /** 流入経路の区分。anyOf のタグを1つでも持てば該当（anyOf なし = どれにも当てはまらない人） */
 interface Route {

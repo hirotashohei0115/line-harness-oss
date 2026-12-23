@@ -203,6 +203,39 @@ export interface FollowUpQuoteRow {
   price_to: number | null;
 }
 
+/** 受注とみなす対応マーク（日別集計・クロス分析「失注率」の受注グループと同じ） */
+export const ORDER_MARK_IDS = [
+  'mark_03', 'mark_04', 'mark_05', 'mark_06', 'mark_07', 'mark_08', 'mark_09',
+  'mark_14', 'mark_15', 'mark_26', 'mark_27', 'mark_28', 'mark_31',
+] as const;
+
+// 依頼済みの人を後追いクーポンから外す条件（friends の別名は f）。
+// repair_quotes.status は受注しても更新されないため、実際の依頼データを見る。
+// 30 日で区切るのは、以前のお客様が新しく見積もりした場合には送れるようにするため。
+// datetime() で UTC にそろえる（created_at は表ごとに UTC と +09:00 が混在）。
+const NOT_ORDERED_SQL = `
+         AND (f.contact_mark_id IS NULL OR f.contact_mark_id NOT IN (${ORDER_MARK_IDS.map((m) => `'${m}'`).join(', ')}))
+         AND NOT EXISTS (
+           SELECT 1 FROM mail_orders mo
+           WHERE mo.friend_id = f.id AND mo.status <> 'cancelled'
+             AND datetime(mo.created_at) >= datetime('now', '-30 days')
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM store_reservations sr
+           WHERE (sr.friend_id = f.id OR sr.line_user_id = f.line_user_id) AND sr.status <> 'cancelled'
+             AND datetime(sr.created_at) >= datetime('now', '-30 days')
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM visit_orders vo
+           WHERE vo.friend_id = f.id
+             AND datetime(vo.created_at) >= datetime('now', '-30 days')
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM friend_attributes fa
+           WHERE fa.friend_id = f.id AND fa.key = 'call_result' AND fa.value = '受注'
+             AND datetime(fa.updated_at) >= datetime('now', '-30 days')
+         )`;
+
 export async function getUnsentFollowUpQuotes(
   db: D1Database,
   from: string,
@@ -224,7 +257,7 @@ export async function getUnsentFollowUpQuotes(
            SELECT 1 FROM repair_quotes rq2
            WHERE rq2.friend_id = rq.friend_id
              AND rq2.follow_sent = 1
-         )
+         )${NOT_ORDERED_SQL}
          AND rq.id = (
            SELECT MAX(rq3.id) FROM repair_quotes rq3
            WHERE rq3.friend_id = rq.friend_id
@@ -244,6 +277,29 @@ export async function markFollowSent(db: D1Database, quoteId: string): Promise<v
     .prepare(`UPDATE repair_quotes SET follow_sent = 1, updated_at = ? WHERE id = ?`)
     .bind(jstNow(), quoteId)
     .run();
+}
+
+export interface FollowUpHistoryRow {
+  friend_id: string;
+  display_name: string | null;
+  model_name: string | null;
+  quoted_at: string;
+}
+
+/** 後追いクーポンの送信履歴（新しい順） */
+export async function getFollowUpHistory(db: D1Database, limit: number): Promise<FollowUpHistoryRow[]> {
+  const result = await db
+    .prepare(
+      `SELECT rq.friend_id, f.display_name, rq.model_name, rq.created_at AS quoted_at
+       FROM repair_quotes rq
+       JOIN friends f ON f.id = rq.friend_id
+       WHERE rq.follow_sent = 1
+       ORDER BY rq.created_at DESC
+       LIMIT ?`,
+    )
+    .bind(limit)
+    .all<FollowUpHistoryRow>();
+  return result.results;
 }
 
 export async function getFriendAttribute(

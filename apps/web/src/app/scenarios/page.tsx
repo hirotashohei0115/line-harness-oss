@@ -6,6 +6,7 @@ import { api } from '@/lib/api'
 import { useAccount } from '@/contexts/account-context'
 import Header from '@/components/layout/header'
 import ScenarioList from '@/components/scenarios/scenario-list'
+import FollowUpCouponCard from '@/components/scenarios/follow-up-coupon-card'
 import CcPromptButton from '@/components/cc-prompt-button'
 
 const ccPrompts = [
@@ -243,6 +244,8 @@ export default function ScenariosPage() {
           loading={loading}
         />
       )}
+
+      {selectedAccountId && <FollowUpCouponCard key={selectedAccountId} accountId={selectedAccountId} />}
 
       <CcPromptButton prompts={ccPrompts} />
     </div>

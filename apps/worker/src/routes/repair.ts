@@ -12,11 +12,13 @@ import {
   getActiveNotificationRulesByEvent,
   createNotification,
   updateNotificationStatus,
+  getFollowUpHistory,
 } from '@line-crm/db';
 import type { RepairQuote } from '@line-crm/db';
 import { LineClient } from '@line-crm/line-sdk';
 import { sendChatworkMessage, jstTimestamp } from '../lib/chatwork.js';
 import { fireEvent } from '../services/event-bus.js';
+import { buildFollowUpFlex, FOLLOW_UP_COUPON_ENABLED } from '../services/follow-up-coupon.js';
 import type { Env } from '../index.js';
 
 async function setContactMark(db: D1Database, friendId: string, markId: string): Promise<void> {
@@ -900,6 +902,42 @@ repairRoutes.post('/api/contact-form', async (c) => {
     return c.json({ success: true });
   } catch (err) {
     console.error('POST /api/contact-form error:', err);
+    return c.json({ success: false, error: 'Internal server error' }, 500);
+  }
+});
+
+// GET /api/repair/follow-up-coupon — 後追いクーポンの内容と送信履歴（MacBook 以外のアカウントでは null）
+repairRoutes.get('/api/repair/follow-up-coupon', async (c) => {
+  try {
+    const macbook = await c.env.DB
+      .prepare('SELECT id FROM line_accounts WHERE channel_id = ?')
+      .bind(c.env.MACBOOK_LINE_CHANNEL_ID ?? '')
+      .first<{ id: string }>();
+    if (!macbook || c.req.query('lineAccountId') !== macbook.id) {
+      return c.json({ success: true, data: null });
+    }
+    const flex = buildFollowUpFlex();
+    const rows = await getFollowUpHistory(c.env.DB, 50);
+    return c.json({
+      success: true,
+      data: {
+        enabled: FOLLOW_UP_COUPON_ENABLED,
+        content: JSON.stringify(flex.contents),
+        history: rows.map((r) => {
+          // 送信は必ず見積もり翌日の JST 10:00
+          const day = new Date(`${r.quoted_at.slice(0, 10)}T00:00:00Z`);
+          day.setUTCDate(day.getUTCDate() + 1);
+          return {
+            friendId: r.friend_id,
+            displayName: r.display_name,
+            modelName: r.model_name,
+            sentDate: day.toISOString().slice(0, 10),
+          };
+        }),
+      },
+    });
+  } catch (err) {
+    console.error('GET /api/repair/follow-up-coupon error:', err);
     return c.json({ success: false, error: 'Internal server error' }, 500);
   }
 });

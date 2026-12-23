@@ -119,6 +119,13 @@ function getApiKey(): string {
   return ''
 }
 
+export interface FollowUpCoupon {
+  enabled: boolean
+  /** Flex メッセージの JSON 文字列 */
+  content: string
+  history: { friendId: string; displayName: string | null; modelName: string | null; sentDate: string }[]
+}
+
 export async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     ...options,
@@ -281,6 +288,10 @@ export const api = {
       fetchApi<ApiResponse<{ sheetName: string; days: number; columns: number }>>('/api/cross-analyses/export-sheet', { method: 'POST', body: JSON.stringify(data) }),
     users: (data: { period: { from: string; to: string }; axis1: { type: 'tag' | 'contact_mark'; itemIds: string[] }; axis2: { type: 'tag' | 'contact_mark'; itemIds: string[] } }) =>
       fetchApi<ApiResponse<{ id: string; displayName: string; pictureUrl: string | null; lineUserId: string; contactMarkName: string | null; contactMarkColor: string | null }[]>>('/api/cross-analyses/users', { method: 'POST', body: JSON.stringify(data) }),
+  },
+  followUpCoupon: {
+    get: (accountId: string) =>
+      fetchApi<ApiResponse<FollowUpCoupon | null>>(`/api/repair/follow-up-coupon?lineAccountId=${accountId}`),
   },
   scenarios: {
     list: (params?: { accountId?: string }) => {
